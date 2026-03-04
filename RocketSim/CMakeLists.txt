@@ -1,0 +1,69 @@
+﻿cmake_minimum_required (VERSION 3.8)
+
+project("RocketSim" LANGUAGES CXX)
+
+# Option to enable CUDA acceleration
+option(ROCKETSIM_CUDA "Enable CUDA GPU acceleration" ON)
+
+if(ROCKETSIM_CUDA)
+    # IMPORTANT: VS 2025 is not officially supported by CUDA 13.1
+    # Setting this flag to allow compilation (use at your own risk)
+    set(CMAKE_CUDA_FLAGS "${CMAKE_CUDA_FLAGS} -allow-unsupported-compiler")
+
+    enable_language(CUDA)
+    find_package(CUDAToolkit REQUIRED)
+    message(STATUS "CUDA enabled for RocketSim - GPU acceleration ON")
+    message(STATUS "CUDA Version: ${CUDAToolkit_VERSION}")
+    message(WARNING "VS 2025 detected with CUDA 13.1 - using -allow-unsupported-compiler flag")
+    add_compile_definitions(RS_CUDA_ENABLED)
+else()
+    message(STATUS "CUDA disabled - CPU-only mode (use -DROCKETSIM_CUDA=ON to enable)")
+endif()
+
+# Add all headers and code files
+file(GLOB_RECURSE FILES_ROCKETSIM "${PROJECT_SOURCE_DIR}/src/*.cpp" "${PROJECT_SOURCE_DIR}/src/*.h")
+
+# Add CUDA files if enabled
+if(ROCKETSIM_CUDA)
+    file(GLOB_RECURSE FILES_CUDA "${PROJECT_SOURCE_DIR}/src/Sim/Cuda/*.cu" "${PROJECT_SOURCE_DIR}/src/Sim/Cuda/*.cuh")
+    set_source_files_properties(${FILES_CUDA} PROPERTIES LANGUAGE CUDA)
+endif()
+
+# Only include bullet headers when using MSVC, otherwise just code files
+file(GLOB_RECURSE FILES_BULLET "${PROJECT_SOURCE_DIR}/libsrc/bullet3-3.24/*.cpp" "${PROJECT_SOURCE_DIR}/libsrc/bullet3-3.24/*.h")
+
+if(ROCKETSIM_CUDA)
+    add_library(RocketSim ${FILES_ROCKETSIM} ${FILES_BULLET} ${FILES_CUDA})
+    target_compile_definitions(RocketSim PRIVATE RS_CUDA_ENABLED)
+else()
+    add_library(RocketSim ${FILES_ROCKETSIM} ${FILES_BULLET})
+endif()
+
+set_target_properties(RocketSim PROPERTIES LINKER_LANGUAGE CXX)
+set_target_properties(RocketSim PROPERTIES CXX_STANDARD 20)
+
+# CUDA-specific settings
+if(ROCKETSIM_CUDA)
+    # Target only newest GPU architectures supported by CUDA 13.1
+    # Ampere (A100, RTX 3000+) and newer
+    # Note: This build won't work on older GPUs, but will compile without a GPU present
+    set_target_properties(RocketSim PROPERTIES 
+        CUDA_SEPARABLE_COMPILATION ON
+        CUDA_RESOLVE_DEVICE_SYMBOLS ON
+        CUDA_STANDARD 17
+        CUDA_ARCHITECTURES "80;86"
+    )
+
+    target_include_directories(RocketSim PRIVATE ${CUDAToolkit_INCLUDE_DIRS})
+    target_link_libraries(RocketSim PRIVATE CUDA::cudart CUDA::cuda_driver)
+
+    # Optimization flags for CUDA
+    target_compile_options(RocketSim PRIVATE 
+        $<$<COMPILE_LANGUAGE:CUDA>:
+            --use_fast_math
+            --expt-relaxed-constexpr
+            -lineinfo
+            -allow-unsupported-compiler
+        >
+    )
+endif()
